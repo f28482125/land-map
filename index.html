@@ -50,6 +50,7 @@ label{display:block;margin:8px 0 2px;color:var(--sub);font-size:14px}
 
 <div id="fab">
   <button class="btn" id="bLoc" title="我的位置">我的<br>位置</button>
+  <button class="btn p" id="bLand" title="地號查詢">地號</button>
   <button class="btn" id="bLay" title="圖層">圖層</button>
   <button class="btn" id="bMine" title="我的物件">物件</button>
 </div>
@@ -66,6 +67,22 @@ label{display:block;margin:8px 0 2px;color:var(--sub);font-size:14px}
   </details>
 </section>
 
+<section class="sheet" id="sLand">
+  <h2><span>用地號找位置</span><button class="x" data-close>×</button></h2>
+  <form id="fLand">
+    <label for="lCty">縣市</label>
+    <select class="f" id="lCty"></select>
+    <label for="lSec">地段（含小段）</label>
+    <input class="f" id="lSec" placeholder="例：華興段三小段" autocomplete="off">
+    <label for="lNo">地號</label>
+    <input class="f" id="lNo" placeholder="例：141 或 141-1" autocomplete="off">
+    <div class="row"><button class="btn p">查詢</button></div>
+  </form>
+  <p class="note" id="lMsg"></p>
+  <p class="note">地號邊界來自 twland.ronny.tw 整理的地政司資料，部分是 2015 年以前的版本，重測或分割過的土地可能查不到或位置有差。正式用途請到國土測繪圖資服務雲核對。</p>
+  <div class="row"><a href="https://maps.nlsc.gov.tw/T09/mobilemap.action" target="_blank" rel="noopener">國土測繪圖資服務雲（官方地號定位）</a></div>
+</section>
+
 <section class="sheet" id="sLay">
   <h2><span>圖層</span><button class="x" data-close>×</button></h2>
   <div id="bases"></div>
@@ -73,6 +90,7 @@ label{display:block;margin:8px 0 2px;color:var(--sub);font-size:14px}
   <div id="overs"></div>
   <label for="op">疊加透明度</label>
   <input type="range" id="op" min="0.2" max="1" step="0.1" value="0.8" class="f">
+  <p class="note">國家公園分區顏色：<b style="color:#d7191c">生態保護區</b>、<b style="color:#f28e2b">特別景觀區</b>、<b style="color:#8e44ad">史蹟保存區</b>（以上嚴格限制開發）、<b style="color:#2ca25f">遊憩區</b>、<b style="color:#7f8c8d">一般管制區</b>。資料來源：內政部國家公園署公開 SHP，每月自動更新。</p>
   <p class="note">圖資：內政部國土測繪中心。地籍圖僅供參考，正確資料以地政事務所為準。都市計畫與使用分區圖層需放大才看得到。</p>
 </section>
 
@@ -118,7 +136,7 @@ function fromTM2(x,y){
 /* ---------- 地圖與圖層 ---------- */
 const wmts=(id,o={})=>L.tileLayer(`https://wmts.nlsc.gov.tw/wmts/${id}/default/GoogleMapsCompatible/{z}/{y}/{x}`,{maxZoom:21,maxNativeZoom:19,attribution:'© 內政部國土測繪中心',...o});
 const BASES=[['EMAP','通用電子地圖'],['PHOTO2','正射影像（最新）'],['EMAP01','灰階電子地圖']];
-const OVERS=[['DMAPS','地籍圖（地籍線）',1],['LANDSECT','段籍圖（地段範圍）',0],['URBAN','都市計畫使用分區',0],['nURBAN2','非都市土地使用地類別',0],['nURBAN','非都市土地使用分區',0],['LUIMAP','國土利用現況',0],['PARK','國家公園範圍',0],['WILDLIFE','野生動物保護區',0]];
+const OVERS=[['NPZONE','國家公園使用分區（禁止開發區）',0],['DMAPS','地籍圖（地籍線）',1],['LANDSECT','段籍圖（地段範圍）',0],['URBAN','都市計畫使用分區',0],['nURBAN2','非都市土地使用地類別',0],['nURBAN','非都市土地使用分區',0],['LUIMAP','國土利用現況',0],['PARK','國家公園範圍',0],['WILDLIFE','野生動物保護區',0]];
 const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 
 const map=L.map('map',{zoomControl:false}).setView(store.get('view',[23.7,120.95]).slice(0,2),store.get('view',[0,0,8])[2]||8);
@@ -127,7 +145,19 @@ L.control.scale({imperial:false,position:'bottomleft'}).addTo(map);
 const baseL={},overL={};
 let curBase=store.get('base','EMAP'),opac=store.get('op',0.8),onOv=store.get('ov',['DMAPS']);
 BASES.forEach(([id])=>baseL[id]=wmts(id));
-OVERS.forEach(([id])=>overL[id]=wmts(id,{opacity:opac,zIndex:5}));
+/* 國家公園使用分區：國家公園署 SHP 轉成的 GeoJSON */
+const ZC={'生態保護區':'#d7191c','特別景觀區':'#f28e2b','史蹟保存區':'#8e44ad','遊憩區':'#2ca25f','一般管制區':'#7f8c8d'};
+const BAN=['生態保護區','特別景觀區','史蹟保存區'];
+let npData=null,npP=null;
+const loadNP=()=>npP||(npP=fetch('data/np_zones.geojson').then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{d.features.forEach(f=>f.bb=bbox(f.geometry));npData=d;return d}).catch(()=>{npP=null;return null}));
+function bbox(g){let a=[180,90,-180,-90];const w=c=>typeof c[0]==='number'?(a=[Math.min(a[0],c[0]),Math.min(a[1],c[1]),Math.max(a[2],c[0]),Math.max(a[3],c[1])]):c.forEach(w);w(g.coordinates);return a}
+function inRing(x,y,r){let o=false;for(let i=0,j=r.length-1;i<r.length;j=i++){const[xi,yi]=r[i],[xj,yj]=r[j];if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)o=!o}return o}
+const inPoly=(x,y,p)=>inRing(x,y,p[0])&&!p.slice(1).some(h=>inRing(x,y,h));
+function npAt(lat,lng){if(!npData)return null;for(const f of npData.features){const b=f.bb;if(lng<b[0]||lng>b[2]||lat<b[1]||lat>b[3])continue;const g=f.geometry;const ps=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[];if(ps.some(p=>inPoly(lng,lat,p)))return f.properties}return 'none'}
+const npLayer=L.layerGroup();npLayer.setOpacity=o=>npLayer.eachLayer(l=>l.setStyle({fillOpacity:o*0.45,opacity:o}));
+npLayer.on('add',async()=>{if(npLayer.getLayers().length)return;toast('載入國家公園分區…');const d=await loadNP();if(!d)return toast('國家公園分區資料還沒準備好');
+  L.geoJSON(d,{interactive:false,style:f=>({color:ZC[f.properties.zone]||'#555',weight:1.5,fillColor:ZC[f.properties.zone]||'#555',fillOpacity:BAN.includes(f.properties.zone)?opac*0.45:opac*0.15,opacity:opac})}).addTo(npLayer)});
+OVERS.forEach(([id])=>overL[id]=id==='NPZONE'?npLayer:wmts(id,{opacity:opac,zIndex:5}));
 baseL[curBase]?.addTo(map)||baseL.EMAP.addTo(map);
 onOv.forEach(id=>overL[id]?.addTo(map));
 $('#op').value=opac;
@@ -140,10 +170,35 @@ $('#op').addEventListener('input',e=>{opac=+e.target.value;Object.values(overL).
 map.on('moveend',()=>{const c=map.getCenter();store.set('view',[c.lat,c.lng,map.getZoom()])});
 
 /* ---------- 面板 ---------- */
-const sheets=['#sInfo','#sLay','#sMine'];
+const sheets=['#sInfo','#sLay','#sMine','#sLand'];
 const open=id=>sheets.forEach(s=>$(s).classList.toggle('on',s===id));
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>open(null));
 $('#bLay').onclick=()=>open('#sLay');
+$('#bLand').onclick=()=>{open('#sLand');setTimeout(()=>$('#lSec').focus(),300)};
+
+/* ---------- 地號查詢 ---------- */
+const CTY=['臺北市','新北市','桃園市','臺中市','臺南市','高雄市','基隆市','新竹市','嘉義市','新竹縣','苗栗縣','彰化縣','南投縣','雲林縣','嘉義縣','屏東縣','宜蘭縣','花蓮縣','臺東縣','澎湖縣','金門縣','連江縣'];
+$('#lCty').innerHTML=CTY.map(c=>`<option>${c}</option>`).join('');
+$('#lCty').value=store.get('lcty','臺中市');
+const parcelL=L.geoJSON(null,{interactive:false,style:{color:'#ffd400',weight:4,fillColor:'#ffd400',fillOpacity:.2}}).addTo(map);
+$('#fLand').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const cty=$('#lCty').value,sec=$('#lSec').value.trim().replace(/台/g,'臺'),no=$('#lNo').value.trim().replace(/[－—]/g,'-').replace(/\s/g,'');
+  if(!sec||!no)return toast('請填地段和地號');
+  store.set('lcty',cty);
+  const msg=$('#lMsg');msg.textContent='查詢中…';
+  try{
+    const r=await fetch('https://twland.ronny.tw/index/search?lands[]='+encodeURIComponent(`${cty},${sec},${no}`));
+    if(!r.ok)throw new Error(r.status);
+    const d=await r.json(),fs=(d.features||[]).filter(f=>f.geometry);
+    if(!fs.length){msg.textContent=`查不到「${cty} ${sec} ${no}」。請確認地段名稱是否含小段，或改用下方官方地號定位。`;return}
+    parcelL.clearLayers().addData({type:'FeatureCollection',features:fs});
+    const b=parcelL.getBounds();map.fitBounds(b,{maxZoom:19,padding:[40,40]});
+    msg.textContent=fs.length>1?`找到 ${fs.length} 筆同名地段的土地，都用黃框標出，請依行政區判斷。`:'已用黃框標出。';
+    const c=b.getCenter();await inspect(c.lat,c.lng);
+    $('#nLand').value=`${sec} ${no} 地號`;
+  }catch(err){msg.textContent='連不到地號資料來源。可以改用下方官方地號定位，查到的經緯度貼到上方搜尋欄就能定位。'}
+});
 $('#bMine').onclick=()=>{renderMine();open('#sMine')};
 
 /* ---------- 點選查詢 ---------- */
@@ -170,6 +225,10 @@ async function inspect(lat,lng){
     rows.push(['行政區',tag(d,'ctyName')+tag(d,'townName')+tag(d,'villageName')],['地段',`${tag(d,'sectName')}（${tag(d,'sectCode')}）`],['地政事務所',tag(d,'officeName')]);
   }else rows.push(['地段','連不到國土測繪 API，請用下方連結查']);
   if(b.status==='fulfilled'){const d=b.value,v=[tag(d,'Lname_C1'),tag(d,'Lname_C2'),tag(d,'NAME')].filter(Boolean).join(' › ');if(v)rows.push(['國土利用現況',v])}
+  const np=await loadNP().then(()=>npAt(lat,lng));
+  if(np&&np!=='none')rows.push(['國家公園',np.park],['使用分區',np.zone+(np.code&&np.code!==np.zone?`（${np.code}）`:'')+(BAN.includes(np.zone)?' ⚠ 嚴格限制開發':'')]);
+  else if(np==='none')rows.push(['國家公園','不在國家公園範圍內']);
+  if(here.lat!==lat)return;
   setInfo(rows);
   here.sect=rows.find(r=>r[0]==='地段')?.[1]||'';
 }
