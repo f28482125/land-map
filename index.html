@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>地籍小幫手</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--ink:#14202b;--sub:#5b6b78;--bg:#fff;--line:#e3e8ec;--acc:#0a5cff;--red:#e6261f}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;font:16px/1.5 -apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;color:var(--ink)}
+#map{position:fixed;inset:0;background:#dfe6ea}
+button,select,input,textarea{font:inherit;font-size:16px}
+.btn{min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);cursor:pointer}
+.btn.p{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.d{color:var(--red)}
+#top{position:fixed;z-index:1000;top:calc(env(safe-area-inset-top) + 10px);left:10px;right:10px;display:flex;gap:8px}
+#q{flex:1;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:10px;box-shadow:0 2px 8px #0002}
+#top .btn{box-shadow:0 2px 8px #0002}
+#fab{position:fixed;z-index:1000;right:10px;bottom:calc(env(safe-area-inset-bottom) + 16px);display:flex;flex-direction:column;gap:8px}
+#fab .btn{width:52px;height:52px;padding:0;border-radius:50%;box-shadow:0 2px 8px #0003;font-size:13px;line-height:1.1}
+.sheet{position:fixed;z-index:1001;left:0;right:0;bottom:0;max-height:72vh;overflow:auto;background:var(--bg);border-radius:16px 16px 0 0;box-shadow:0 -4px 20px #0003;padding:14px 16px calc(env(safe-area-inset-bottom) + 16px);transform:translateY(110%);transition:transform .25s}
+.sheet.on{transform:none}
+@media(min-width:760px){.sheet{left:auto;width:400px;right:10px;bottom:10px;border-radius:16px}}
+.sheet h2{margin:0 0 8px;font-size:18px;display:flex;justify-content:space-between;align-items:center}
+.x{border:0;background:none;font-size:24px;width:44px;height:44px;cursor:pointer;color:var(--sub)}
+dl{display:grid;grid-template-columns:7em 1fr;gap:4px 10px;margin:0 0 12px}
+dt{color:var(--sub)}dd{margin:0;font-variant-numeric:tabular-nums}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.row a{display:inline-flex;align-items:center;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:10px;color:var(--acc);text-decoration:none}
+label{display:block;margin:8px 0 2px;color:var(--sub);font-size:14px}
+.f{width:100%;min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:10px}
+.ly{display:flex;align-items:center;gap:10px;min-height:44px;border-bottom:1px solid var(--line)}
+.ly input{width:22px;height:22px}
+.it{padding:10px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.it b{display:block}.it small{color:var(--sub)}
+.note{color:var(--sub);font-size:13px}
+#toast{position:fixed;z-index:1002;left:50%;top:70px;transform:translateX(-50%);background:#14202be6;color:#fff;padding:8px 14px;border-radius:10px;font-size:14px;display:none}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<form id="top">
+  <input id="q" placeholder="座標：24.15,120.67 或 TWD97 X,Y" inputmode="decimal" autocomplete="off">
+  <button class="btn p">定位</button>
+</form>
+
+<div id="fab">
+  <button class="btn" id="bLoc" title="我的位置">我的<br>位置</button>
+  <button class="btn" id="bLay" title="圖層">圖層</button>
+  <button class="btn" id="bMine" title="我的物件">物件</button>
+</div>
+
+<section class="sheet" id="sInfo">
+  <h2><span>這個位置</span><button class="x" data-close>×</button></h2>
+  <dl id="info"></dl>
+  <div class="row" id="links"></div>
+  <details><summary>存成我的物件</summary>
+    <label for="nName">名稱</label><input class="f" id="nName" placeholder="例：中央路 3 樓">
+    <label for="nLand">地號／建號</label><input class="f" id="nLand" placeholder="例：xx段 123-4 地號">
+    <label for="nNote">備註</label><textarea class="f" id="nNote" rows="3"></textarea>
+    <div class="row"><button class="btn p" id="bSave">儲存</button></div>
+  </details>
+</section>
+
+<section class="sheet" id="sLay">
+  <h2><span>圖層</span><button class="x" data-close>×</button></h2>
+  <div id="bases"></div>
+  <label>疊加圖層</label>
+  <div id="overs"></div>
+  <label for="op">疊加透明度</label>
+  <input type="range" id="op" min="0.2" max="1" step="0.1" value="0.8" class="f">
+  <p class="note">圖資：內政部國土測繪中心。地籍圖僅供參考，正確資料以地政事務所為準。都市計畫與使用分區圖層需放大才看得到。</p>
+</section>
+
+<section class="sheet" id="sMine">
+  <h2><span>我的物件</span><button class="x" data-close>×</button></h2>
+  <div id="list"></div>
+  <details><summary>備份／匯入</summary>
+    <p class="note">物件只存在這台裝置的瀏覽器裡。換手機前，先複製備份文字貼到記事本。</p>
+    <textarea class="f" id="io" rows="5"></textarea>
+    <div class="row"><button class="btn" id="bExp">產生備份</button><button class="btn" id="bImp">匯入</button></div>
+  </details>
+</section>
+
+<div id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const toast=m=>{const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',2500)};
+
+/* ---------- TWD97 TM2（121 度帶）---------- */
+const A=6378137,F=1/298.257222101,K0=0.9999,L0=121*Math.PI/180,DX=250000;
+const E2=F*(2-F),EP2=E2/(1-E2);
+function toTM2(lat,lng){
+  const p=lat*Math.PI/180,l=lng*Math.PI/180,s=Math.sin(p),c=Math.cos(p),t=Math.tan(p);
+  const N=A/Math.sqrt(1-E2*s*s),T=t*t,C=EP2*c*c,a=(l-L0)*c,e4=E2*E2,e6=e4*E2;
+  const M=A*((1-E2/4-3*e4/64-5*e6/256)*p-(3*E2/8+3*e4/32+45*e6/1024)*Math.sin(2*p)+(15*e4/256+45*e6/1024)*Math.sin(4*p)-(35*e6/3072)*Math.sin(6*p));
+  const x=K0*N*(a+(1-T+C)*a**3/6+(5-18*T+T*T+72*C-58*EP2)*a**5/120)+DX;
+  const y=K0*(M+N*t*(a*a/2+(5-T+9*C+4*C*C)*a**4/24+(61-58*T+T*T+600*C-330*EP2)*a**6/720));
+  return [x,y];
+}
+function fromTM2(x,y){
+  const e4=E2*E2,e6=e4*E2,mu=y/K0/(A*(1-E2/4-3*e4/64-5*e6/256)),e1=(1-Math.sqrt(1-E2))/(1+Math.sqrt(1-E2));
+  const p1=mu+(3*e1/2-27*e1**3/32)*Math.sin(2*mu)+(21*e1*e1/16-55*e1**4/32)*Math.sin(4*mu)+(151*e1**3/96)*Math.sin(6*mu)+(1097*e1**4/512)*Math.sin(8*mu);
+  const s=Math.sin(p1),c=Math.cos(p1),t=Math.tan(p1),C1=EP2*c*c,T1=t*t,N1=A/Math.sqrt(1-E2*s*s),R1=A*(1-E2)/(1-E2*s*s)**1.5,D=(x-DX)/(N1*K0);
+  const lat=p1-(N1*t/R1)*(D*D/2-(5+3*T1+10*C1-4*C1*C1-9*EP2)*D**4/24+(61+90*T1+298*C1+45*T1*T1-252*EP2-3*C1*C1)*D**6/720);
+  const lng=L0+(D-(1+2*T1+C1)*D**3/6+(5-2*C1+28*T1-3*C1*C1+8*EP2+24*T1*T1)*D**5/120)/c;
+  return [lat*180/Math.PI,lng*180/Math.PI];
+}
+
+/* ---------- 地圖與圖層 ---------- */
+const wmts=(id,o={})=>L.tileLayer(`https://wmts.nlsc.gov.tw/wmts/${id}/default/GoogleMapsCompatible/{z}/{y}/{x}`,{maxZoom:21,maxNativeZoom:19,attribution:'© 內政部國土測繪中心',...o});
+const BASES=[['EMAP','通用電子地圖'],['PHOTO2','正射影像（最新）'],['EMAP01','灰階電子地圖']];
+const OVERS=[['DMAPS','地籍圖（地籍線）',1],['LANDSECT','段籍圖（地段範圍）',0],['URBAN','都市計畫使用分區',0],['nURBAN2','非都市土地使用地類別',0],['nURBAN','非都市土地使用分區',0],['LUIMAP','國土利用現況',0]];
+const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+
+const map=L.map('map',{zoomControl:false}).setView(store.get('view',[23.7,120.95]).slice(0,2),store.get('view',[0,0,8])[2]||8);
+L.control.zoom({position:'topright'}).addTo(map);
+L.control.scale({imperial:false,position:'bottomleft'}).addTo(map);
+const baseL={},overL={};
+let curBase=store.get('base','EMAP'),opac=store.get('op',0.8),onOv=store.get('ov',['DMAPS']);
+BASES.forEach(([id])=>baseL[id]=wmts(id));
+OVERS.forEach(([id])=>overL[id]=wmts(id,{opacity:opac,zIndex:5}));
+baseL[curBase]?.addTo(map)||baseL.EMAP.addTo(map);
+onOv.forEach(id=>overL[id]?.addTo(map));
+$('#op').value=opac;
+
+$('#bases').innerHTML=BASES.map(([id,n])=>`<label class="ly"><input type="radio" name="b" value="${id}" ${id===curBase?'checked':''}>${n}</label>`).join('');
+$('#overs').innerHTML=OVERS.map(([id,n])=>`<label class="ly"><input type="checkbox" value="${id}" ${onOv.includes(id)?'checked':''}>${n}</label>`).join('');
+$('#bases').addEventListener('change',e=>{map.removeLayer(baseL[curBase]);curBase=e.target.value;baseL[curBase].addTo(map);store.set('base',curBase)});
+$('#overs').addEventListener('change',e=>{const id=e.target.value;e.target.checked?overL[id].addTo(map):map.removeLayer(overL[id]);onOv=[...document.querySelectorAll('#overs input:checked')].map(i=>i.value);store.set('ov',onOv)});
+$('#op').addEventListener('input',e=>{opac=+e.target.value;Object.values(overL).forEach(l=>l.setOpacity(opac));store.set('op',opac)});
+map.on('moveend',()=>{const c=map.getCenter();store.set('view',[c.lat,c.lng,map.getZoom()])});
+
+/* ---------- 面板 ---------- */
+const sheets=['#sInfo','#sLay','#sMine'];
+const open=id=>sheets.forEach(s=>$(s).classList.toggle('on',s===id));
+document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>open(null));
+$('#bLay').onclick=()=>open('#sLay');
+$('#bMine').onclick=()=>{renderMine();open('#sMine')};
+
+/* ---------- 點選查詢 ---------- */
+const pin=L.circleMarker([0,0],{radius:9,color:'#fff',weight:3,fillColor:'#e6261f',fillOpacity:1});
+let here=null;
+async function xml(url){
+  const r=await fetch(url);if(!r.ok)throw new Error(r.status);
+  return new DOMParser().parseFromString(await r.text(),'text/xml');
+}
+const tag=(d,n)=>d.getElementsByTagName(n)[0]?.textContent?.trim()||'';
+function setInfo(rows){$('#info').innerHTML=rows.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}
+async function inspect(lat,lng){
+  here={lat,lng};pin.setLatLng([lat,lng]).addTo(map);
+  const [x,y]=toTM2(lat,lng);
+  const base=[['經緯度',`${lat.toFixed(6)}, ${lng.toFixed(6)}`],['TWD97',`X ${x.toFixed(1)}  Y ${y.toFixed(1)}`]];
+  setInfo([...base,['地段','查詢中…']]);
+  $('#links').innerHTML=`<a href="https://easymap.land.moi.gov.tw/" target="_blank" rel="noopener">地籍圖資便民（查地號／地價）</a><a href="https://maps.nlsc.gov.tw/" target="_blank" rel="noopener">國土測繪圖資</a><a href="https://www.google.com/maps?q=${lat},${lng}" target="_blank" rel="noopener">Google 地圖</a>`;
+  ['nName','nLand','nNote'].forEach(i=>$('#'+i).value='');
+  open('#sInfo');
+  const u=`${lng}/${lat}/4326`,rows=[...base];
+  const [a,b]=await Promise.allSettled([xml('https://api.nlsc.gov.tw/other/TownVillagePointQuery/'+u),xml('https://api.nlsc.gov.tw/other/LandUsePointQuery/'+u)]);
+  if(here.lat!==lat)return;
+  if(a.status==='fulfilled'){const d=a.value;
+    rows.push(['行政區',tag(d,'ctyName')+tag(d,'townName')+tag(d,'villageName')],['地段',`${tag(d,'sectName')}（${tag(d,'sectCode')}）`],['地政事務所',tag(d,'officeName')]);
+  }else rows.push(['地段','連不到國土測繪 API，請用下方連結查']);
+  if(b.status==='fulfilled'){const d=b.value,v=[tag(d,'Lname_C1'),tag(d,'Lname_C2'),tag(d,'NAME')].filter(Boolean).join(' › ');if(v)rows.push(['國土利用現況',v])}
+  setInfo(rows);
+  here.sect=rows.find(r=>r[0]==='地段')?.[1]||'';
+}
+map.on('click',e=>inspect(e.latlng.lat,e.latlng.lng));
+
+/* ---------- 座標定位 ---------- */
+$('#top').addEventListener('submit',e=>{
+  e.preventDefault();
+  const n=$('#q').value.split(/[,\s，]+/).map(Number).filter(v=>!isNaN(v));
+  if(n.length<2)return toast('請輸入兩個數字，用逗號分開');
+  let [p,q]=n,lat,lng;
+  if(Math.abs(p)<=90&&Math.abs(q)<=180){[lat,lng]=p>q?[q,p]:[p,q]}
+  else{const [x,y]=p<q?[p,q]:[q,p];[lat,lng]=fromTM2(x,y)}
+  if(lat<20||lat>27||lng<116||lng>123)return toast('這個座標不在台灣範圍');
+  map.setView([lat,lng],18);inspect(lat,lng);$('#q').blur();
+});
+$('#bLoc').onclick=()=>{
+  if(!navigator.geolocation)return toast('這個瀏覽器不能定位');
+  toast('定位中…');
+  navigator.geolocation.getCurrentPosition(p=>{map.setView([p.coords.latitude,p.coords.longitude],18);inspect(p.coords.latitude,p.coords.longitude)},()=>toast('定位失敗，請允許位置權限'),{enableHighAccuracy:true,timeout:10000});
+};
+
+/* ---------- 我的物件 ---------- */
+let mine=store.get('mine',[]);
+const mLayer=L.layerGroup().addTo(map);
+function drawMine(){mLayer.clearLayers();mine.forEach((m,i)=>L.circleMarker([m.lat,m.lng],{radius:7,color:'#fff',weight:2,fillColor:'#0a5cff',fillOpacity:1}).bindTooltip(m.name||'未命名').on('click',ev=>{L.DomEvent.stop(ev);inspect(m.lat,m.lng)}).addTo(mLayer))}
+function renderMine(){
+  $('#list').innerHTML=mine.length?mine.map((m,i)=>`<div class="it" data-i="${i}"><b>${esc(m.name||'未命名')}</b><small>${esc([m.land,m.sect].filter(Boolean).join('｜'))}</small>${m.note?`<div class="note">${esc(m.note)}</div>`:''}<div class="row"><button class="btn" data-go="${i}">前往</button><button class="btn d" data-del="${i}">刪除</button></div></div>`).join(''):'<p class="note">還沒有物件。在地圖上點一下，展開「存成我的物件」就能新增。</p>';
+}
+let lastDel=null;
+$('#list').addEventListener('click',e=>{
+  const g=e.target.dataset.go,d=e.target.dataset.del;
+  if(g!=null){const m=mine[g];map.setView([m.lat,m.lng],18);inspect(m.lat,m.lng)}
+  if(d!=null){lastDel=mine.splice(d,1)[0];store.set('mine',mine);renderMine();drawMine();toast('已刪除（再按一次物件可看到清單）');
+    $('#list').insertAdjacentHTML('afterbegin','<div class="row"><button class="btn" id="bUndo">復原剛刪除的物件</button></div>');
+    $('#bUndo').onclick=()=>{if(lastDel){mine.push(lastDel);lastDel=null;store.set('mine',mine);renderMine();drawMine()}}}
+});
+$('#bSave').onclick=()=>{
+  if(!here)return;
+  mine.push({name:$('#nName').value.trim(),land:$('#nLand').value.trim(),note:$('#nNote').value.trim(),sect:here.sect||'',lat:+here.lat.toFixed(7),lng:+here.lng.toFixed(7),t:new Date().toLocaleString('zh-TW')});
+  store.set('mine',mine);drawMine();toast('已儲存');
+};
+$('#bExp').onclick=()=>{$('#io').value=JSON.stringify(mine);$('#io').select();navigator.clipboard?.writeText($('#io').value).then(()=>toast('已複製備份'),()=>{})};
+$('#bImp').onclick=()=>{try{const a=JSON.parse($('#io').value);if(!Array.isArray(a))throw 0;mine=a.filter(m=>isFinite(m.lat)&&isFinite(m.lng));store.set('mine',mine);renderMine();drawMine();toast(`已匯入 ${mine.length} 筆`)}catch(e){toast('格式不對，請貼上完整的備份文字')}};
+drawMine();
+}
+</script>
+</body>
+</html>
