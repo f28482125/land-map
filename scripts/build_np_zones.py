@@ -1,5 +1,5 @@
 """下載國家公園署公開的國家公園使用分區 SHP，轉成 WGS84 GeoJSON（data/np_zones.geojson）。"""
-import csv, io, json, os, re, sys, zipfile, urllib.request, functools
+import csv, io, json, os, re, sys, zipfile, urllib.request, urllib.parse, functools
 print = functools.partial(print, flush=True)
 import shapefile
 from pyproj import CRS, Transformer
@@ -9,6 +9,7 @@ LIST_URL = "https://opdadm.moi.gov.tw/api/v1/no-auth/resource/api/dataset/814949
 UA = {"User-Agent": "Mozilla/5.0 land-map builder"}
 
 def get(url):
+    url = urllib.parse.quote(url, safe=":/?&=%#+,;@!$'()*[]~")
     with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=180) as r:
         return r.read()
 
@@ -19,6 +20,13 @@ def decode(b):
         except UnicodeDecodeError:
             pass
     return b.decode("utf-8", "replace")
+
+# 探查 data.gov.tw API 格式（除錯用）
+for probe in ["https://data.gov.tw/api/v2/rest/dataset/169507", "https://data.gov.tw/api/v2/rest/dataset?q=國家公園 分區&limit=50"]:
+    try:
+        print("探查", probe, decode(get(probe))[:3000])
+    except Exception as e:
+        print("探查失敗", probe, e)
 
 rows = list(csv.reader(io.StringIO(decode(get(LIST_URL)))))
 head, body = rows[0], rows[1:]
