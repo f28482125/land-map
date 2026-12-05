@@ -95,6 +95,8 @@ for (park, _), (yr, name, url) in latest.items():
             features.append({"type": "Feature", "geometry": gj, "properties": {"park": park + ("國家公園" if "自然" not in name else "國家自然公園"), "zone": zone, "code": raw, "src": f"{name}（{yr}）"}})
     print(f"{name}: 累計 {len(features)} 個圖徵")
 
+if not features:
+    sys.exit("沒有轉出任何圖徵，保留舊資料不覆寫")
 os.makedirs("data", exist_ok=True)
 out = {"type": "FeatureCollection", "generated": __import__("datetime").date.today().isoformat(), "features": features}
 json.dump(out, open("data/np_zones.geojson", "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))

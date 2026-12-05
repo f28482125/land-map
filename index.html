@@ -155,7 +155,7 @@ BASES.forEach(([id])=>baseL[id]=wmts(id));
 const ZC={'生態保護區':'#d7191c','特別景觀區':'#f28e2b','史蹟保存區':'#8e44ad','遊憩區':'#2ca25f','一般管制區':'#7f8c8d'};
 const BAN=['生態保護區','特別景觀區','史蹟保存區'];
 let npData=null,npP=null;
-const loadNP=()=>npP||(npP=fetch('data/np_zones.geojson').then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{d.features.forEach(f=>f.bb=bbox(f.geometry));npData=d;return d}).catch(()=>{npP=null;return null}));
+const loadNP=()=>npP||(npP=fetch('data/np_zones.geojson').then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{if(!d.features?.length)return null;d.features.forEach(f=>f.bb=bbox(f.geometry));npData=d;return d}).catch(()=>{npP=null;return null}));
 function bbox(g){let a=[180,90,-180,-90];const w=c=>typeof c[0]==='number'?(a=[Math.min(a[0],c[0]),Math.min(a[1],c[1]),Math.max(a[2],c[0]),Math.max(a[3],c[1])]):c.forEach(w);w(g.coordinates);return a}
 function inRing(x,y,r){let o=false;for(let i=0,j=r.length-1;i<r.length;j=i++){const[xi,yi]=r[i],[xj,yj]=r[j];if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)o=!o}return o}
 const inPoly=(x,y,p)=>inRing(x,y,p[0])&&!p.slice(1).some(h=>inRing(x,y,h));
