@@ -1,5 +1,5 @@
 """抓國土測繪中心各圖層的官方圖例（data/legends.json），並印出各服務的 CORS 狀況供除錯。"""
-import json, os, re, urllib.request, functools
+import json, os, re, urllib.request, urllib.parse, functools
 print = functools.partial(print, flush=True)
 LAYERS = ["DMAPS", "LANDSECT", "URBAN", "nURBAN", "nURBAN1", "nURBAN2", "LUIMAP", "PARK", "WILDLIFE"]
 
@@ -17,7 +17,18 @@ for code in LAYERS:
         imgs = re.findall(r'src=["\']?([^"\'\s>]+\.(?:png|jpg|gif))', html, re.I)
         text = re.sub(r"<[^>]+>", " ", html)
         text = re.sub(r"\s+", " ", text).strip()
-        out[code] = {"name": info.get("layerName", code), "imgs": imgs, "info": text[:400], "date": info.get("layerDate", "")}
+        local = []
+        os.makedirs("data/legend", exist_ok=True)
+        for i, u in enumerate(imgs):
+            try:
+                b2, _ = req(urllib.parse.quote(u, safe=":/?&=%"))
+                ext = os.path.splitext(u)[1].lower() or ".png"
+                fn = f"data/legend/{code}_{i}{ext}"
+                open(fn, "wb").write(b2); local.append(fn)
+                print("  圖例下載", fn, len(b2), "bytes")
+            except Exception as e:
+                print("  圖例下載失敗", u, e)
+        out[code] = {"name": info.get("layerName", code), "imgs": local, "info": text[:400], "date": info.get("layerDate", "")}
         print(code, out[code]["name"], imgs)
     except Exception as e:
         print("圖例失敗", code, e)

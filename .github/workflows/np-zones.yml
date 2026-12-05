@@ -18,6 +18,8 @@ jobs:
       - run: python scripts/build_sections.py
       - run: python scripts/build_legends.py
         continue-on-error: true
+      - run: python scripts/probe_luz.py
+        continue-on-error: true
       - run: python scripts/build_np_zones.py
         continue-on-error: true
       - run: |
