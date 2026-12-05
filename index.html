@@ -272,9 +272,9 @@ const LZ={meta:{},tile:{}};
 async function lzMeta(k){if(!(k in LZ.meta))LZ.meta[k]=fetch(`data/luz/${k}/meta.json`).then(r=>r.ok?r.json():null).catch(()=>null);return LZ.meta[k]}
 function inFlat(x,y,r){let o=false;for(let i=0,j=r.length-2;i<r.length;j=i,i+=2){const xi=r[i],yi=r[i+1],xj=r[j],yj=r[j+1];if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)o=!o}return o}
 async function lzAt(k,lat,lng){
-  const m=await lzMeta(k);if(!m)return undefined;
+  const m=await lzMeta(k);if(!m||!m.tiles)return undefined;
   const id=`${Math.floor(lng/m.step)}_${Math.floor(lat/m.step)}`,key=k+id;
-  if(!(key in LZ.tile))LZ.tile[key]=fetch(`data/luz/${k}/${id}.json`).then(r=>r.ok?r.json():{f:[]}).catch(()=>({f:[]}));
+  if(!(key in LZ.tile))LZ.tile[key]=fetch(`data/luz/${k}/${id}.json`).then(r=>r.ok?r.json():{f:[]}).then(t=>{if(m.enc==='delta')for(const f of t.f)for(const r of f[1])for(let i=2;i<r.length;i++)r[i]+=r[i-2];return t}).catch(()=>({f:[]}));
   const t=await LZ.tile[key],x=lng*m.scale,y=lat*m.scale;
   for(const [li,rings] of t.f)if(inFlat(x,y,rings[0])&&!rings.slice(1).some(h=>inFlat(x,y,h)))return m.labels[li];
   return null;

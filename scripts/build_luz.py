@@ -9,7 +9,7 @@ from shapely.ops import transform
 print = functools.partial(print, flush=True)
 UA = {"User-Agent": "land-map-builder/1.0 (+https://github.com/f28482125/land-map)"}
 STEP = 0.05
-KINDS = {"zone": (169538, ("使用分區", "分區名", "分區")), "use": (169539, ("使用地類別", "使用地", "編定"))}
+KINDS = {"zone": (169538, ("使用分區", "使用分")), "use": (169539, ("使用_1", "使用地類別", "使用地名"))}
 MAX_MB = float(os.environ.get("LUZ_MAX_MB", "350"))
 
 def get(u, tries=4):
@@ -30,9 +30,13 @@ def label_field(fields, prefs):
     return None
 
 def q(ring):
-    out = []
+    """差值編碼：第一點絕對值，之後每點存與前一點的差（單位 1e-5 度）。"""
+    out, px, py = [], 0, 0
     for x, y in ring:
-        out += [round(x * 1e5), round(y * 1e5)]
+        ix, iy = round(x * 1e5), round(y * 1e5)
+        if out and ix == px and iy == py:
+            continue
+        out += [ix - px, iy - py]; px, py = ix, iy
     return out
 
 def build(kind):
@@ -94,7 +98,7 @@ def build(kind):
         open(f"{out}/{ix}_{iy}.json", "wb").write(b); total += len(b)
     lab_list = [None] * len(labels)
     for k, v in labels.items(): lab_list[v] = k
-    json.dump({"labels": lab_list, "step": STEP, "scale": 1e5, "source": meta["title"], "modified": meta.get("modifiedDate"), "tiles": len(tiles)},
+    json.dump({"labels": lab_list, "step": STEP, "scale": 1e5, "enc": "delta", "source": meta["title"], "modified": meta.get("modifiedDate"), "tiles": len(tiles)},
               open(f"{out}/meta.json", "w", encoding="utf-8"), ensure_ascii=False)
     print(f"{kind}: {nfeat} 圖徵，{len(tiles)} 塊，共 {total/1e6:.1f} MB，類別 {lab_list[:40]}")
     if total / 1e6 > MAX_MB:
