@@ -118,7 +118,7 @@ function fromTM2(x,y){
 /* ---------- 地圖與圖層 ---------- */
 const wmts=(id,o={})=>L.tileLayer(`https://wmts.nlsc.gov.tw/wmts/${id}/default/GoogleMapsCompatible/{z}/{y}/{x}`,{maxZoom:21,maxNativeZoom:19,attribution:'© 內政部國土測繪中心',...o});
 const BASES=[['EMAP','通用電子地圖'],['PHOTO2','正射影像（最新）'],['EMAP01','灰階電子地圖']];
-const OVERS=[['DMAPS','地籍圖（地籍線）',1],['LANDSECT','段籍圖（地段範圍）',0],['URBAN','都市計畫使用分區',0],['nURBAN2','非都市土地使用地類別',0],['nURBAN','非都市土地使用分區',0],['LUIMAP','國土利用現況',0]];
+const OVERS=[['DMAPS','地籍圖（地籍線）',1],['LANDSECT','段籍圖（地段範圍）',0],['URBAN','都市計畫使用分區',0],['nURBAN2','非都市土地使用地類別',0],['nURBAN','非都市土地使用分區',0],['LUIMAP','國土利用現況',0],['PARK','國家公園範圍',0],['WILDLIFE','野生動物保護區',0]];
 const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 
 const map=L.map('map',{zoomControl:false}).setView(store.get('view',[23.7,120.95]).slice(0,2),store.get('view',[0,0,8])[2]||8);
