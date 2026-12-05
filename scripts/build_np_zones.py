@@ -1,5 +1,6 @@
 """下載國家公園署公開的國家公園使用分區 SHP，轉成 WGS84 GeoJSON（data/np_zones.geojson）。"""
-import csv, io, json, re, sys, zipfile, urllib.request
+import csv, io, json, os, re, sys, zipfile, urllib.request, functools
+print = functools.partial(print, flush=True)
 import shapefile
 from pyproj import CRS, Transformer
 from shapely.geometry import shape, mapping
@@ -22,6 +23,8 @@ def decode(b):
 rows = list(csv.reader(io.StringIO(decode(get(LIST_URL)))))
 head, body = rows[0], rows[1:]
 print("欄位:", head)
+for r in body:
+    print("  列:", r[0], "|", r[2] if len(r) > 2 else "", "|", r[-1])
 url_i = next(i for i, h in enumerate(head) if "下載" in h or "File_URL" in h or "SHP" in h)
 year_i = next((i for i, h in enumerate(head) if "年" in h and "公告" in h), None)
 
@@ -54,8 +57,9 @@ for (park, _), (yr, name, url) in latest.items():
     try:
         z = zipfile.ZipFile(io.BytesIO(get(url)))
     except Exception as e:
-        errors.append(f"{name}: {e}"); continue
+        print(f"下載失敗 {name}: {e}"); errors.append(f"{name}: {e}"); continue
     names = z.namelist()
+    print(f"{name}: 壓縮檔內容 {names}")
     for shp in [n for n in names if n.lower().endswith(".shp")]:
         base = shp[:-4]
         pick = lambda ext: next((n for n in names if n.lower() == (base + ext).lower()), None)
@@ -90,6 +94,7 @@ for (park, _), (yr, name, url) in latest.items():
             features.append({"type": "Feature", "geometry": gj, "properties": {"park": park + ("國家公園" if "自然" not in name else "國家自然公園"), "zone": zone, "code": raw, "src": f"{name}（{yr}）"}})
     print(f"{name}: 累計 {len(features)} 個圖徵")
 
+os.makedirs("data", exist_ok=True)
 out = {"type": "FeatureCollection", "generated": __import__("datetime").date.today().isoformat(), "features": features}
 json.dump(out, open("data/np_zones.geojson", "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
 from collections import Counter
