@@ -16,6 +16,8 @@ jobs:
         with: { python-version: "3.12" }
       - run: pip install pyshp pyproj shapely
       - run: python scripts/build_sections.py
+      - run: python scripts/build_legends.py
+        continue-on-error: true
       - run: python scripts/build_np_zones.py
         continue-on-error: true
       - run: |
