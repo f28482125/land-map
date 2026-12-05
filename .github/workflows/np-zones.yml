@@ -1,8 +1,8 @@
-name: 更新國家公園使用分區
+name: 更新圖資
 on:
   workflow_dispatch:
   push:
-    paths: ["scripts/build_np_zones.py", ".github/workflows/np-zones.yml"]
+    paths: ["scripts/**", ".github/workflows/np-zones.yml"]
   schedule:
     - cron: "17 19 1 * *"
 permissions:
@@ -15,9 +15,11 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install pyshp pyproj shapely
+      - run: python scripts/build_sections.py
       - run: python scripts/build_np_zones.py
+        continue-on-error: true
       - run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
-          git add data/np_zones.geojson
-          git diff --cached --quiet || (git commit -m "更新國家公園使用分區資料" && git push)
+          git add data/
+          git diff --cached --quiet || (git commit -m "更新地段清單與國家公園分區資料" && git push)

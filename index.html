@@ -72,10 +72,16 @@ label{display:block;margin:8px 0 2px;color:var(--sub);font-size:14px}
   <form id="fLand">
     <label for="lCty">縣市</label>
     <select class="f" id="lCty"></select>
-    <label for="lSec">地段（含小段）</label>
-    <input class="f" id="lSec" placeholder="例：華興段三小段" autocomplete="off">
-    <label for="lNo">地號</label>
-    <input class="f" id="lNo" placeholder="例：141 或 141-1" autocomplete="off">
+    <label for="lTown">鄉鎮市區</label>
+    <select class="f" id="lTown"></select>
+    <label for="lSec">地段</label>
+    <select class="f" id="lSec"></select>
+    <label>地號</label>
+    <div style="display:flex;gap:8px;align-items:center">
+      <input class="f" id="lNo" inputmode="numeric" pattern="[0-9]*" placeholder="母號，例：141" autocomplete="off">
+      <span>－</span>
+      <input class="f" id="lSub" inputmode="numeric" pattern="[0-9]*" placeholder="子號（可空白）" autocomplete="off">
+    </div>
     <div class="row"><button class="btn p">查詢</button></div>
   </form>
   <p class="note" id="lMsg"></p>
@@ -174,18 +180,32 @@ const sheets=['#sInfo','#sLay','#sMine','#sLand'];
 const open=id=>sheets.forEach(s=>$(s).classList.toggle('on',s===id));
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>open(null));
 $('#bLay').onclick=()=>open('#sLay');
-$('#bLand').onclick=()=>{open('#sLand');setTimeout(()=>$('#lSec').focus(),300)};
+$('#bLand').onclick=()=>{open('#sLand');loadSec()};
 
 /* ---------- 地號查詢 ---------- */
 const CTY=['臺北市','新北市','桃園市','臺中市','臺南市','高雄市','基隆市','新竹市','嘉義市','新竹縣','苗栗縣','彰化縣','南投縣','雲林縣','嘉義縣','屏東縣','宜蘭縣','花蓮縣','臺東縣','澎湖縣','金門縣','連江縣'];
-$('#lCty').innerHTML=CTY.map(c=>`<option>${c}</option>`).join('');
-$('#lCty').value=store.get('lcty','臺中市');
+let SEC=null;
+const opt=(a,v)=>a.map(x=>`<option${x===v?' selected':''}>${esc(x)}</option>`).join('');
+function fillTown(){const t=Object.keys(SEC?.[$('#lCty').value]||{});$('#lTown').innerHTML=opt(t,store.get('ltown',''));fillSec()}
+function fillSec(){const a=(SEC?.[$('#lCty').value]?.[$('#lTown').value]||[]).map(x=>x[1]);$('#lSec').innerHTML=opt(a,store.get('lsec',''))}
+async function loadSec(){
+  if(SEC)return;
+  $('#lMsg').textContent='載入地段清單…';
+  try{const r=await fetch('data/sections.json');if(!r.ok)throw 0;SEC=await r.json();$('#lMsg').textContent=''}
+  catch(e){$('#lMsg').textContent='地段清單還沒準備好，請稍後再試。';return}
+  $('#lCty').innerHTML=opt(CTY.filter(c=>SEC[c]),store.get('lcty','臺中市'));fillTown();
+}
+$('#lCty').addEventListener('change',fillTown);
+$('#lTown').addEventListener('change',fillSec);
+$('#lCty').innerHTML=opt(CTY,store.get('lcty','臺中市'));
 const parcelL=L.geoJSON(null,{interactive:false,style:{color:'#ffd400',weight:4,fillColor:'#ffd400',fillOpacity:.2}}).addTo(map);
 $('#fLand').addEventListener('submit',async e=>{
   e.preventDefault();
-  const cty=$('#lCty').value,sec=$('#lSec').value.trim().replace(/台/g,'臺'),no=$('#lNo').value.trim().replace(/[－—]/g,'-').replace(/\s/g,'');
-  if(!sec||!no)return toast('請填地段和地號');
-  store.set('lcty',cty);
+  const cty=$('#lCty').value,sec=$('#lSec').value,m=$('#lNo').value.replace(/\D/g,''),sub=$('#lSub').value.replace(/\D/g,'');
+  if(!sec)return toast('請先選地段');
+  if(!m)return toast('請輸入地號');
+  const no=sub&&+sub?`${+m}-${+sub}`:`${+m}`;
+  store.set('lcty',cty);store.set('ltown',$('#lTown').value);store.set('lsec',sec);
   const msg=$('#lMsg');msg.textContent='查詢中…';
   try{
     const r=await fetch('https://twland.ronny.tw/index/search?lands[]='+encodeURIComponent(`${cty},${sec},${no}`));
@@ -194,7 +214,7 @@ $('#fLand').addEventListener('submit',async e=>{
     if(!fs.length){msg.textContent=`查不到「${cty} ${sec} ${no}」。請確認地段名稱是否含小段，或改用下方官方地號定位。`;return}
     parcelL.clearLayers().addData({type:'FeatureCollection',features:fs});
     const b=parcelL.getBounds();map.fitBounds(b,{maxZoom:19,padding:[40,40]});
-    msg.textContent=fs.length>1?`找到 ${fs.length} 筆同名地段的土地，都用黃框標出，請依行政區判斷。`:'已用黃框標出。';
+    msg.textContent=fs.length>1?`找到 ${fs.length} 筆同名地段的土地，都用黃框標出；請以「${$('#lTown').value}」那一筆為準。`:'已用黃框標出。';
     const c=b.getCenter();await inspect(c.lat,c.lng);
     $('#nLand').value=`${sec} ${no} 地號`;
   }catch(err){msg.textContent='連不到地號資料來源。可以改用下方官方地號定位，查到的經緯度貼到上方搜尋欄就能定位。'}

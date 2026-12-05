@@ -21,13 +21,6 @@ def decode(b):
             pass
     return b.decode("utf-8", "replace")
 
-# 探查 data.gov.tw API 格式（除錯用）
-for probe in ["https://data.gov.tw/api/v2/rest/dataset/169507", "https://data.gov.tw/api/v2/rest/dataset?q=國家公園 分區&limit=50"]:
-    try:
-        print("探查", probe, decode(get(probe))[:3000])
-    except Exception as e:
-        print("探查失敗", probe, e)
-
 rows = list(csv.reader(io.StringIO(decode(get(LIST_URL)))))
 head, body = rows[0], rows[1:]
 print("欄位:", head)
