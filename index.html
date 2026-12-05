@@ -267,26 +267,45 @@ async function xml(url){
 }
 const tag=(d,n)=>d.getElementsByTagName(n)[0]?.textContent?.trim()||'';
 function setInfo(rows){$('#info').innerHTML=rows.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}
+/* 非都市土地使用分區／使用地編定：GitHub 每月由國土管理署開放資料轉成 0.05 度分塊 */
+const LZ={meta:{},tile:{}};
+async function lzMeta(k){if(!(k in LZ.meta))LZ.meta[k]=fetch(`data/luz/${k}/meta.json`).then(r=>r.ok?r.json():null).catch(()=>null);return LZ.meta[k]}
+function inFlat(x,y,r){let o=false;for(let i=0,j=r.length-2;i<r.length;j=i,i+=2){const xi=r[i],yi=r[i+1],xj=r[j],yj=r[j+1];if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)o=!o}return o}
+async function lzAt(k,lat,lng){
+  const m=await lzMeta(k);if(!m)return undefined;
+  const id=`${Math.floor(lng/m.step)}_${Math.floor(lat/m.step)}`,key=k+id;
+  if(!(key in LZ.tile))LZ.tile[key]=fetch(`data/luz/${k}/${id}.json`).then(r=>r.ok?r.json():{f:[]}).catch(()=>({f:[]}));
+  const t=await LZ.tile[key],x=lng*m.scale,y=lat*m.scale;
+  for(const [li,rings] of t.f)if(inFlat(x,y,rings[0])&&!rings.slice(1).some(h=>inFlat(x,y,h)))return m.labels[li];
+  return null;
+}
 async function inspect(lat,lng,pc=null){
   here={lat,lng};pin.setLatLng([lat,lng]).addTo(map);
   const [x,y]=toTM2(lat,lng);
-  const base=[['經緯度',`${lat.toFixed(6)}, ${lng.toFixed(6)}`],['TWD97',`X ${x.toFixed(1)}  Y ${y.toFixed(1)}`]];
-  if(pc)base.unshift(['土地',`${pc.town} ${pc.no}`],['面積',`${fmt(pc.a*0.3025,2)} 坪（${fmt(pc.a,2)} ㎡）`],['面積說明','依地籍圖形計算，非登記面積；正式面積以登記謄本為準']);
+  const tail=[['經緯度',`${lat.toFixed(6)}, ${lng.toFixed(6)}`],['TWD97',`X ${x.toFixed(1)}  Y ${y.toFixed(1)}`]];
+  const base=pc?[['土地',`${pc.town} ${pc.no}`]]:[];
   if(!pc)parcelL.clearLayers();
-  setInfo([...base,['地段','查詢中…']]);
-  $('#links').innerHTML=`<a href="https://easymap.land.moi.gov.tw/" target="_blank" rel="noopener">地籍圖資便民（查地號／地價）</a><a href="https://maps.nlsc.gov.tw/" target="_blank" rel="noopener">國土測繪圖資</a><a href="https://www.google.com/maps?q=${lat},${lng}" target="_blank" rel="noopener">Google 地圖</a>`;
+  setInfo([...base,['資料','查詢中…'],...tail]);
+  $('#links').innerHTML=`<a href="https://easymap.land.moi.gov.tw/" target="_blank" rel="noopener">地籍圖資便民（查地號／地價）</a><a href="https://luz.nlma.gov.tw/web/" target="_blank" rel="noopener">全國土地使用分區查詢</a><a href="https://www.google.com/maps?q=${lat},${lng}" target="_blank" rel="noopener">Google 地圖</a>`;
   ['nName','nLand','nNote'].forEach(i=>$('#'+i).value='');
   open('#sInfo');
   const u=`${lng}/${lat}/4326`,rows=[...base];
-  const [a,b]=await Promise.allSettled([xml('https://api.nlsc.gov.tw/other/TownVillagePointQuery/'+u),xml('https://api.nlsc.gov.tw/other/LandUsePointQuery/'+u)]);
+  const [a,b,zz,uu]=await Promise.allSettled([xml('https://api.nlsc.gov.tw/other/TownVillagePointQuery/'+u),xml('https://api.nlsc.gov.tw/other/LandUsePointQuery/'+u),lzAt('zone',lat,lng),lzAt('use',lat,lng)]);
   if(here.lat!==lat)return;
-  if(a.status==='fulfilled'){const d=a.value;
-    rows.push(['行政區',tag(d,'ctyName')+tag(d,'townName')+tag(d,'villageName')],['地段',`${tag(d,'sectName')}（${tag(d,'sectCode')}）`],['地政事務所',tag(d,'officeName')]);
-  }else rows.push(['地段','連不到國土測繪 API，請用下方連結查']);
-  if(b.status==='fulfilled'){const d=b.value,v=[tag(d,'Lname_C1'),tag(d,'Lname_C2'),tag(d,'NAME')].filter(Boolean).join(' › ');if(v)rows.push(['國土利用類別',v+(tag(d,'TileYear')||tag(d,'Year')?`（${tag(d,'TileYear')||tag(d,'Year')}年調查）`:'')])}
+  const ad=a.status==='fulfilled'?a.value:null;
+  if(ad)rows.push(['事務所',`${tag(ad,'officeCode')}${tag(ad,'officeName')}`]);
+  const zv=zz.value,uv=uu.value,cty=ad?tag(ad,'ctyName'):'';
+  if(zv===undefined&&uv===undefined)rows.push(['使用分區','分區資料準備中，請稍後再試']);
+  else if(zv||uv)rows.push(['使用分區',[zv||'—',uv||'—'].join(' / ')]);
+  else rows.push(['使用分區',/臺北市|嘉義市|金門縣|連江縣/.test(cty)?`${cty}的非都市分區未納入開放資料，請用全國土地使用分區查詢`:'查無非都市分區，可能位於都市計畫區或國家公園內']);
+  if(b.status==='fulfilled'){const d=b.value,v=[tag(d,'Lname_C1'),tag(d,'Lname_C2'),tag(d,'NAME')].filter(Boolean).join(' › ');if(v)rows.push(['國土利用',v+(tag(d,'TileYear')||tag(d,'Year')?`（${tag(d,'TileYear')||tag(d,'Year')}年調查）`:'')])}
   const np=await loadNP().then(()=>npAt(lat,lng));
   if(np&&np!=='none')rows.push(['國家公園',np.park],['使用分區',np.zone+(np.code&&np.code!==np.zone?`（${np.code}）`:'')+(BAN.includes(np.zone)?' ⚠ 嚴格限制開發':'')]);
   else if(np==='none')rows.push(['國家公園','不在國家公園範圍內']);
+  if(pc)rows.push(['圖素面積',`${fmt(pc.a*0.3025,2)} 坪（${fmt(pc.a,2)} ㎡）`],['登記面積','需以登記謄本為準（開放資料不提供）']);
+  if(ad)rows.push(['行政區',tag(ad,'ctyName')+tag(ad,'townName')+tag(ad,'villageName')],['地段',`${tag(ad,'sectName')}（${tag(ad,'sectCode')}）`]);
+  else rows.push(['地段','連不到國土測繪 API']);
+  rows.push(...tail);
   if(here.lat!==lat)return;
   setInfo(rows);
   here.sect=rows.find(r=>r[0]==='地段')?.[1]||'';
