@@ -38,7 +38,25 @@ for u in ["https://api.nlsc.gov.tw/other/TownVillagePointQuery/120.6847/24.1477/
         if "LandUse" in u or "TownVillage" in u: print("回應:", b[:400].decode("utf-8", "replace"))
         if "GetCapabilities" in u:
             s = b.decode("utf-8", "replace")
-            names = re.findall(r"<Layer[^>]*queryable=\"1\"[^>]*>\s*<Name>([^<]+)</Name>", s)
-            print("可查詢圖層:", [n for n in names if re.search(r"URBAN|LUI|PARK|DMAPS", n, re.I)][:40])
+            for m in re.finditer(r"<Layer([^>]*)>\s*<Name>([^<]+)</Name>\s*<Title>([^<]*)</Title>", s):
+                if re.search(r"URBAN|LUI|PARK|DMAPS|LAND", m.group(2), re.I):
+                    print("WMS圖層:", m.group(2), m.group(3), m.group(1).strip())
+            print("GetFeatureInfo 格式:", re.findall(r"<GetFeatureInfo>.*?</GetFeatureInfo>", s, re.S)[:1][0][:600] if "<GetFeatureInfo>" in s else "無")
     except Exception as e:
         print("CORS 檢查失敗", u[:90], e)
+
+print("---- GetFeatureInfo 試查 ----")
+pts = {"臺中市區": (120.6847, 24.1477), "宜蘭壯圍鄉下": (121.80, 24.75)}
+for lyr in ["URBAN", "nURBAN", "nURBAN2", "LUIMAP", "PARK"]:
+    for nm, (x, y) in pts.items():
+        d = 0.0005
+        for fmt in ["application/json", "text/plain", "text/html"]:
+            u = ("https://wms.nlsc.gov.tw/wms?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetFeatureInfo&SRS=EPSG:4326"
+                 f"&BBOX={x-d},{y-d},{x+d},{y+d}&WIDTH=101&HEIGHT=101&X=50&Y=50&LAYERS={lyr}&QUERY_LAYERS={lyr}&INFO_FORMAT={fmt}&STYLES=&FORMAT=image/png")
+            try:
+                b, h = req(u, "https://f28482125.github.io")
+                print("GFI", lyr, nm, fmt, "|", b[:500].decode("utf-8", "replace").replace("\n", " "))
+            except Exception as e:
+                print("GFI失敗", lyr, nm, fmt, e)
+b, _ = req("https://twland.ronny.tw/index/search?lands[]=%E8%87%BA%E5%8C%97%E5%B8%82,%E8%8F%AF%E8%88%88%E6%AE%B5%E4%B8%89%E5%B0%8F%E6%AE%B5,141")
+print("twland properties:", json.loads(b)["features"][0]["properties"])
