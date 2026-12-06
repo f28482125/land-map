@@ -1,7 +1,7 @@
 """抓國土測繪中心各圖層的官方圖例（data/legends.json），並印出各服務的 CORS 狀況供除錯。"""
 import json, os, re, urllib.request, urllib.parse, functools
 print = functools.partial(print, flush=True)
-LAYERS = ["DMAPS", "LANDSECT", "URBAN", "nURBAN", "nURBAN1", "nURBAN2", "LUIMAP", "PARK", "WILDLIFE"]
+LAYERS = ["LAND_OPENDATA", "LANDSECT", "URBAN", "nURBAN", "nURBAN1", "nURBAN2", "LUIMAP", "PARK", "WILDLIFE"]
 
 def req(url, origin=None):
     h = {"Origin": origin} if origin else {}

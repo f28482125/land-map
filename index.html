@@ -149,14 +149,14 @@ function fromTM2(x,y){
 /* ---------- 地圖與圖層 ---------- */
 const wmts=(id,o={})=>L.tileLayer(`https://wmts.nlsc.gov.tw/wmts/${id}/default/GoogleMapsCompatible/{z}/{y}/{x}`,{maxZoom:21,maxNativeZoom:19,attribution:'© 內政部國土測繪中心',...o});
 const BASES=[['EMAP','通用電子地圖'],['PHOTO2','正射影像（最新）'],['EMAP01','灰階電子地圖']];
-const OVERS=[['NPZONE','國家公園使用分區（禁止開發區）',0],['DMAPS','地籍圖（地籍線）',1],['LANDSECT','段籍圖（地段範圍）',0],['URBAN','都市計畫使用分區',0],['nURBAN2','非都市土地使用地類別',0],['nURBAN','非都市土地使用分區',0],['LUIMAP','國土利用現況',0],['PARK','國家公園範圍',0],['WILDLIFE','野生動物保護區',0]];
+const OVERS=[['NPZONE','國家公園使用分區（禁止開發區）',0],['PARCEL','地籍線（非都市土地）',1],['LAND_OPENDATA','公有土地地籍圖',0],['LANDSECT','段籍圖（地段範圍）',0],['URBAN','都市計畫使用分區',0],['nURBAN2','非都市土地使用地類別',0],['nURBAN','非都市土地使用分區',0],['LUIMAP','國土利用現況',0],['PARK','國家公園範圍',0],['WILDLIFE','野生動物保護區',0]];
 const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 
 const map=L.map('map',{zoomControl:false}).setView(store.get('view',[23.7,120.95]).slice(0,2),store.get('view',[0,0,8])[2]||8);
 L.control.zoom({position:'topright'}).addTo(map);
 L.control.scale({imperial:false,position:'bottomleft'}).addTo(map);
 const baseL={},overL={};
-let curBase=store.get('base','EMAP'),opac=store.get('op',0.8),onOv=store.get('ov',['DMAPS']);
+let curBase=store.get('base','EMAP'),opac=store.get('op',0.8),onOv=store.get('ov',['PARCEL']).map(i=>i==='DMAPS'?'PARCEL':i);
 BASES.forEach(([id])=>baseL[id]=wmts(id));
 /* 國家公園使用分區：國家公園署 SHP 轉成的 GeoJSON */
 const ZC={'生態保護區':'#d7191c','特別景觀區':'#f28e2b','史蹟保存區':'#8e44ad','遊憩區':'#2ca25f','一般管制區':'#7f8c8d'};
@@ -170,7 +170,29 @@ function npAt(lat,lng){if(!npData)return null;for(const f of npData.features){co
 const npLayer=L.layerGroup();npLayer.setOpacity=o=>npLayer.eachLayer(l=>l.setStyle({fillOpacity:o*0.45,opacity:o}));
 npLayer.on('add',async()=>{if(npLayer.getLayers().length)return;toast('載入國家公園分區…');const d=await loadNP();if(!d)return toast('國家公園分區資料還沒準備好');
   L.geoJSON(d,{interactive:false,style:f=>({color:ZC[f.properties.zone]||'#555',weight:1.5,fillColor:ZC[f.properties.zone]||'#555',fillOpacity:BAN.includes(f.properties.zone)?opac*0.45:opac*0.15,opacity:opac})}).addTo(npLayer)});
-OVERS.forEach(([id])=>overL[id]=id==='NPZONE'?npLayer:wmts(id,{opacity:opac,zIndex:5}));
+/* 地籍線：用國土管理署「非都市土地使用地編定圖」的圖塊界線畫出（放大到 16 級以上才顯示） */
+const pcR=L.canvas({padding:0.3});
+const pcLayer=L.layerGroup();let pcDrawn=new Set();
+pcLayer.setOpacity=o=>pcLayer.eachLayer(l=>l.setStyle({opacity:o}));
+async function pcRefresh(){
+  if(!map.hasLayer(pcLayer))return;
+  if(map.getZoom()<16){if(pcDrawn.size){pcLayer.clearLayers();pcDrawn=new Set()}if(!pcRefresh.told){pcRefresh.told=1;toast('地籍線要放大地圖才會顯示')}return}
+  const m=await lzMeta('use');if(!m||!m.tiles)return;
+  const b=map.getBounds(),need=new Set();
+  for(let ix=Math.floor(b.getWest()/m.step);ix<=Math.floor(b.getEast()/m.step);ix++)for(let iy=Math.floor(b.getSouth()/m.step);iy<=Math.floor(b.getNorth()/m.step);iy++)need.add(`${ix}_${iy}`);
+  for(const id of need){
+    if(pcDrawn.has(id))continue;pcDrawn.add(id);
+    const key='use'+id;
+    if(!(key in LZ.tile))LZ.tile[key]=fetch(`data/luz/use/${id}.json`).then(r=>r.ok?r.json():{f:[]}).then(t=>{for(const f of t.f)for(const r of f[1])for(let i=2;i<r.length;i++)r[i]+=r[i-2];return t}).catch(()=>({f:[]}));
+    const t=await LZ.tile[key],sc=m.scale,lines=[];
+    for(const [,rings] of t.f)for(const r of rings){const p=[];for(let i=0;i<r.length;i+=2)p.push([r[i+1]/sc,r[i]/sc]);lines.push(p)}
+    if(lines.length)L.polyline(lines,{renderer:pcR,interactive:false,color:'#ff3d8b',weight:1.2,opacity:opac}).addTo(pcLayer);
+  }
+}
+pcLayer.on('add',()=>setTimeout(pcRefresh,0));
+pcLayer.on('remove',()=>{pcLayer.clearLayers();pcDrawn=new Set()});
+map.on('moveend',()=>pcRefresh());
+OVERS.forEach(([id])=>overL[id]=id==='NPZONE'?npLayer:id==='PARCEL'?pcLayer:wmts(id,{opacity:opac,zIndex:5}));
 baseL[curBase]?.addTo(map)||baseL.EMAP.addTo(map);
 onOv.forEach(id=>overL[id]?.addTo(map));
 $('#op').value=opac;
@@ -183,7 +205,7 @@ $('#op').addEventListener('input',e=>{opac=+e.target.value;Object.values(overL).
 /* ---------- 圖例 ---------- */
 let LEG={};
 fetch('data/legends.json').then(r=>r.ok?r.json():{}).then(d=>{LEG=d||{};drawLeg()}).catch(()=>{});
-const SW={DMAPS:[['#ff5fa2','地籍線（粉紅）']],LANDSECT:[['#e67e22','地段界線']],NPZONE:[['#d7191c','生態保護區（嚴格限制開發）'],['#f28e2b','特別景觀區（嚴格限制開發）'],['#8e44ad','史蹟保存區（嚴格限制開發）'],['#2ca25f','遊憩區'],['#7f8c8d','一般管制區']]};
+const SW={PARCEL:[['#ff3d8b','地籍線：取自非都市使用地編定圖，相鄰同編定的地號可能合成一塊；都市計畫區無資料']],LANDSECT:[['#e67e22','地段界線']],NPZONE:[['#d7191c','生態保護區（嚴格限制開發）'],['#f28e2b','特別景觀區（嚴格限制開發）'],['#8e44ad','史蹟保存區（嚴格限制開發）'],['#2ca25f','遊憩區'],['#7f8c8d','一般管制區']]};
 let legMin=store.get('legmin',false);
 function drawLeg(){
   const on=OVERS.filter(([id])=>onOv.includes(id));
