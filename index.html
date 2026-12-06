@@ -271,13 +271,24 @@ function setInfo(rows){$('#info').innerHTML=rows.map(([k,v])=>`<dt>${esc(k)}</dt
 const LZ={meta:{},tile:{}};
 async function lzMeta(k){if(!(k in LZ.meta))LZ.meta[k]=fetch(`data/luz/${k}/meta.json`).then(r=>r.ok?r.json():null).catch(()=>null);return LZ.meta[k]}
 function inFlat(x,y,r){let o=false;for(let i=0,j=r.length-2;i<r.length;j=i,i+=2){const xi=r[i],yi=r[i+1],xj=r[j],yj=r[j+1];if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)o=!o}return o}
-async function lzAt(k,lat,lng){
+async function lzAt(k,lat,lng,full=false){
   const m=await lzMeta(k);if(!m||!m.tiles)return undefined;
   const id=`${Math.floor(lng/m.step)}_${Math.floor(lat/m.step)}`,key=k+id;
   if(!(key in LZ.tile))LZ.tile[key]=fetch(`data/luz/${k}/${id}.json`).then(r=>r.ok?r.json():{f:[]}).then(t=>{if(m.enc==='delta')for(const f of t.f)for(const r of f[1])for(let i=2;i<r.length;i++)r[i]+=r[i-2];return t}).catch(()=>({f:[]}));
   const t=await LZ.tile[key],x=lng*m.scale,y=lat*m.scale;
-  for(const [li,rings] of t.f)if(inFlat(x,y,rings[0])&&!rings.slice(1).some(h=>inFlat(x,y,h)))return m.labels[li];
+  for(const [li,rings] of t.f)if(inFlat(x,y,rings[0])&&!rings.slice(1).some(h=>inFlat(x,y,h)))return full?{label:m.labels[li],rings:rings.map(r=>{const p=[];for(let i=0;i<r.length;i+=2)p.push([r[i+1]/m.scale,r[i]/m.scale]);return p})}:m.labels[li];
   return null;
+}
+const blockL=L.layerGroup().addTo(map);
+async function addrAt(lat,lng){
+  try{
+    const ac=new AbortController();setTimeout(()=>ac.abort(),6000);
+    const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1&accept-language=zh-TW`,{signal:ac.signal});
+    if(!r.ok)return null;const d=await r.json(),a=d.address||{};
+    const road=a.road||a.pedestrian||a.footway||a.neighbourhood||a.hamlet||'',hn=a.house_number?`${a.house_number}${/號$/.test(a.house_number)?'':'號'}`:'';
+    const area=[a.city||a.county||'',a.town||a.suburb||a.city_district||'',a.village||a.quarter||''].filter(Boolean).join('');
+    return road?`${area}${road}${hn}${hn?'':'附近'}`:(d.display_name||'').split(',').slice(0,3).reverse().join('').trim()||null;
+  }catch(e){return null}
 }
 async function inspect(lat,lng,pc=null){
   here={lat,lng};pin.setLatLng([lat,lng]).addTo(map);
@@ -285,19 +296,22 @@ async function inspect(lat,lng,pc=null){
   const tail=[['經緯度',`${lat.toFixed(6)}, ${lng.toFixed(6)}`],['TWD97',`X ${x.toFixed(1)}  Y ${y.toFixed(1)}`]];
   const base=pc?[['土地',`${pc.town} ${pc.no}`]]:[];
   if(!pc)parcelL.clearLayers();
+  blockL.clearLayers();
   setInfo([...base,['資料','查詢中…'],...tail]);
-  $('#links').innerHTML=`<a href="https://easymap.land.moi.gov.tw/" target="_blank" rel="noopener">地籍圖資便民（查地號／地價）</a><a href="https://luz.nlma.gov.tw/web/" target="_blank" rel="noopener">全國土地使用分區查詢</a><a href="https://www.google.com/maps?q=${lat},${lng}" target="_blank" rel="noopener">Google 地圖</a>`;
+  $('#links').innerHTML=`<a href="https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}" target="_blank" rel="noopener">Google 導航</a>`;
   ['nName','nLand','nNote'].forEach(i=>$('#'+i).value='');
   open('#sInfo');
   const u=`${lng}/${lat}/4326`,rows=[...base];
-  const [a,b,zz,uu]=await Promise.allSettled([xml('https://api.nlsc.gov.tw/other/TownVillagePointQuery/'+u),xml('https://api.nlsc.gov.tw/other/LandUsePointQuery/'+u),lzAt('zone',lat,lng),lzAt('use',lat,lng)]);
+  const [a,b,zz,uu,ar]=await Promise.allSettled([xml('https://api.nlsc.gov.tw/other/TownVillagePointQuery/'+u),xml('https://api.nlsc.gov.tw/other/LandUsePointQuery/'+u),lzAt('zone',lat,lng),lzAt('use',lat,lng,true),addrAt(lat,lng)]);
   if(here.lat!==lat)return;
   const ad=a.status==='fulfilled'?a.value:null;
   if(ad)rows.push(['事務所',`${tag(ad,'officeCode')}${tag(ad,'officeName')}`]);
-  const zv=zz.value,uv=uu.value,cty=ad?tag(ad,'ctyName'):'';
+  if(ar.value)rows.push(['地址',`${ar.value}（約略，OpenStreetMap）`]);
+  const zv=zz.value,ub=uu.value,uv=ub&&typeof ub==='object'?ub.label:ub,cty=ad?tag(ad,'ctyName'):'';
+  if(ub&&ub.rings&&here.lat===lat)L.polygon(ub.rings,{interactive:false,color:'#00b3ff',weight:3,dashArray:'6 4',fillColor:'#00b3ff',fillOpacity:.12}).addTo(blockL);
   if(zv===undefined&&uv===undefined)rows.push(['使用分區','分區資料準備中，請稍後再試']);
   else if(zv||uv)rows.push(['使用分區',[zv||'—',uv||'—'].join(' / ')]);
-  else rows.push(['使用分區',/臺北市|嘉義市|金門縣|連江縣/.test(cty)?`${cty}的非都市分區未納入開放資料，請用全國土地使用分區查詢`:'查無非都市分區，可能位於都市計畫區或國家公園內']);
+  else rows.push(['使用分區',/臺北市|嘉義市|金門縣|連江縣/.test(cty)?`${cty}的非都市分區未納入開放資料`:'查無非都市分區，可能位於都市計畫區或國家公園內']);
   if(b.status==='fulfilled'){const d=b.value,v=[tag(d,'Lname_C1'),tag(d,'Lname_C2'),tag(d,'NAME')].filter(Boolean).join(' › ');if(v)rows.push(['國土利用',v+(tag(d,'TileYear')||tag(d,'Year')?`（${tag(d,'TileYear')||tag(d,'Year')}年調查）`:'')])}
   const np=await loadNP().then(()=>npAt(lat,lng));
   if(np&&np!=='none')rows.push(['國家公園',np.park],['使用分區',np.zone+(np.code&&np.code!==np.zone?`（${np.code}）`:'')+(BAN.includes(np.zone)?' ⚠ 嚴格限制開發':'')]);
@@ -332,14 +346,54 @@ $('#bLoc').onclick=()=>{
 /* ---------- 我的物件 ---------- */
 let mine=store.get('mine',[]);
 const mLayer=L.layerGroup().addTo(map);
-function drawMine(){mLayer.clearLayers();mine.forEach((m,i)=>L.circleMarker([m.lat,m.lng],{radius:7,color:'#fff',weight:2,fillColor:'#0a5cff',fillOpacity:1}).bindTooltip(m.name||'未命名').on('click',ev=>{L.DomEvent.stop(ev);inspect(m.lat,m.lng)}).addTo(mLayer))}
+const STC={'出租中':'#16a34a','未出租':'#f59e0b','其他':'#6b7280'};
+function goMine(m){
+  if(!isFinite(m.lat))return toast(m.err?'這筆地號查不到位置':'這筆還在定位中');
+  parcelL.clearLayers();if(m.geo)parcelL.addData(m.geo);
+  map.setView([m.lat,m.lng],18);
+  inspect(m.lat,m.lng,m.a?{town:`${m.c||''}${m.t||''}`,no:m.land||m.name,a:m.a}:null);
+}
+function drawMine(){mLayer.clearLayers();mine.forEach(m=>{if(!isFinite(m.lat))return;L.circleMarker([m.lat,m.lng],{radius:7,color:'#fff',weight:2,fillColor:STC[m.st]||'#0a5cff',fillOpacity:1}).bindTooltip(m.name||'未命名').on('click',ev=>{L.DomEvent.stop(ev);goMine(m)}).addTo(mLayer)})}
+let resolving=false;
+async function resolveMine(){
+  if(resolving)return;resolving=true;
+  const todo=mine.filter(m=>m.s&&m.n&&!isFinite(m.lat)&&!m.err);
+  for(const [k,m] of todo.entries()){
+    toast(`地號定位中 ${k+1}/${todo.length}`);
+    try{
+      const r=await fetch('https://twland.ronny.tw/index/search?lands[]='+encodeURIComponent(`${m.c},${m.s},${m.n}`));
+      const d=await r.json(),fs=(d.features||[]).filter(f=>f.geometry);
+      const f=fs.find(f=>(f.properties?.['鄉鎮']||'')===m.t)||fs[0];
+      if(!f){m.err=true}else{
+        const g=L.geoJSON(f),c=g.getBounds().getCenter(),pr=f.properties||{};
+        m.lat=pr.ycenter?+pr.ycenter:c.lat;m.lng=pr.xcenter?+pr.xcenter:c.lng;m.a=areaM2(f.geometry);m.geo={type:'Feature',geometry:f.geometry,properties:{}};
+      }
+    }catch(e){m.err=true}
+    store.set('mine',mine);drawMine();
+    await new Promise(r=>setTimeout(r,250));
+  }
+  resolving=false;const bad=mine.filter(m=>m.err).length;
+  if(todo.length)toast(`定位完成${bad?`，${bad} 筆查不到`:''}`);
+  if($('#sMine').classList.contains('on'))renderMine();
+}
+async function importHash(){
+  if(!location.hash.startsWith('#import='))return;
+  try{
+    const b=location.hash.slice(8).replace(/-/g,'+').replace(/_/g,'/'),bin=Uint8Array.from(atob(b),c=>c.charCodeAt(0));
+    const txt=await new Response(new Blob([bin]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+    const arr=JSON.parse(txt),key=m=>`${m.c}|${m.s}|${m.n}`,have=new Set(mine.filter(m=>m.s).map(key));let n=0;
+    for(const r of arr){if(have.has(key(r)))continue;mine.push({name:`${r.t}${r.s}${r.n}地號`,land:`${r.s} ${r.n} 地號`,c:r.c,t:r.t,s:r.s,n:r.n,st:r.st,note:[r.st,r.note].filter(Boolean).join('｜'),t0:new Date().toLocaleString('zh-TW')});n++}
+    store.set('mine',mine);history.replaceState(null,'',location.pathname);
+    toast(`已匯入 ${n} 筆土地，開始定位`);
+  }catch(e){toast('匯入連結無法讀取，請用最新版 Safari 或 Chrome 開啟')}
+}
 function renderMine(){
-  $('#list').innerHTML=mine.length?mine.map((m,i)=>`<div class="it" data-i="${i}"><b>${esc(m.name||'未命名')}</b><small>${esc([m.land,m.sect].filter(Boolean).join('｜'))}</small>${m.note?`<div class="note">${esc(m.note)}</div>`:''}<div class="row"><button class="btn" data-go="${i}">前往</button><button class="btn d" data-del="${i}">刪除</button></div></div>`).join(''):'<p class="note">還沒有物件。在地圖上點一下，展開「存成我的物件」就能新增。</p>';
+  $('#list').innerHTML=mine.length?mine.map((m,i)=>`<div class="it" data-i="${i}"><b><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${STC[m.st]||'#0a5cff'};margin-right:6px"></i>${esc(m.name||'未命名')}</b><small>${esc([m.land,m.sect,m.a?`${fmt(m.a*0.3025,2)} 坪（圖面）`:'',m.err?'查不到位置':!isFinite(m.lat)?'定位中…':''].filter(Boolean).join('｜'))}</small>${m.note?`<div class="note">${esc(m.note)}</div>`:''}<div class="row"><button class="btn" data-go="${i}">前往</button><button class="btn d" data-del="${i}">刪除</button></div></div>`).join(''):'<p class="note">還沒有物件。在地圖上點一下，展開「存成我的物件」就能新增。</p>';
 }
 let lastDel=null;
 $('#list').addEventListener('click',e=>{
   const g=e.target.dataset.go,d=e.target.dataset.del;
-  if(g!=null){const m=mine[g];map.setView([m.lat,m.lng],18);inspect(m.lat,m.lng)}
+  if(g!=null)goMine(mine[g]);
   if(d!=null){lastDel=mine.splice(d,1)[0];store.set('mine',mine);renderMine();drawMine();toast('已刪除（再按一次物件可看到清單）');
     $('#list').insertAdjacentHTML('afterbegin','<div class="row"><button class="btn" id="bUndo">復原剛刪除的物件</button></div>');
     $('#bUndo').onclick=()=>{if(lastDel){mine.push(lastDel);lastDel=null;store.set('mine',mine);renderMine();drawMine()}}}
@@ -350,8 +404,9 @@ $('#bSave').onclick=()=>{
   store.set('mine',mine);drawMine();toast('已儲存');
 };
 $('#bExp').onclick=()=>{$('#io').value=JSON.stringify(mine);$('#io').select();navigator.clipboard?.writeText($('#io').value).then(()=>toast('已複製備份'),()=>{})};
-$('#bImp').onclick=()=>{try{const a=JSON.parse($('#io').value);if(!Array.isArray(a))throw 0;mine=a.filter(m=>isFinite(m.lat)&&isFinite(m.lng));store.set('mine',mine);renderMine();drawMine();toast(`已匯入 ${mine.length} 筆`)}catch(e){toast('格式不對，請貼上完整的備份文字')}};
+$('#bImp').onclick=()=>{try{const a=JSON.parse($('#io').value);if(!Array.isArray(a))throw 0;mine=a.filter(m=>(isFinite(m.lat)&&isFinite(m.lng))||(m.s&&m.n));store.set('mine',mine);renderMine();drawMine();toast(`已匯入 ${mine.length} 筆`)}catch(e){toast('格式不對，請貼上完整的備份文字')}};
 drawMine();
+importHash().then(resolveMine);
 }
 </script>
 </body>
